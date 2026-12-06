@@ -27,7 +27,7 @@ class ReportService implements CommentModeration {
 
     @Transactional
     void report(UUID reporterId, UUID commentId, ReportReason reason, @Nullable String note) {
-        UUID author = comments.visibleAuthor(commentId)
+        UUID author = comments.lockVisibleAuthor(commentId)
                 .orElseThrow(() -> ApiException.notFound("comment_not_found", "No comment has this ID."));
         if (author.equals(reporterId)) {
             throw ApiException.badRequest("cannot_report_own_comment", "You can delete your own comment instead.");

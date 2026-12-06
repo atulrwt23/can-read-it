@@ -45,8 +45,8 @@
 - **The queue.** A comment with open reports appears in the moderation queue. A moderator either:
   - removes it: `removed_at` and `removed_by` are set, the comment never shows again, and its reports close as `REMOVED`
   - keeps it: its reports close as `DISMISSED`
-  A later report reopens it.
-- **Erasure.** Erasing an account deletes the reports it made and the reports on its comments.
+  A later report reopens a kept comment. Filing a report locks the visible comment until the transaction commits, so removing it closes every accepted report.
+- **Erasure.** Deleting a comment cascades to all its reports. Erasing an account also deletes reports the reader made on other comments.
 
 ## Endpoints
 | Route | Notes |
