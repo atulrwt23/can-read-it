@@ -69,7 +69,7 @@ class CommentsIT {
         var tower = fx.series("tower").title("Tower").create();
         fx.published(tower.editionId(), "1", Instant.now().minus(1, ChronoUnit.DAYS));
         fx.chapter(tower.editionId(), "2", "SCHEDULED", Instant.now().plus(1, ChronoUnit.DAYS), "FREE");
-        jdbc.sql("truncate engagement.comments").update();
+        jdbc.sql("truncate engagement.comments, engagement.reports").update();
         jdbc.sql("truncate identity.users, identity.credentials, identity.user_roles, identity.sessions,"
                         + " identity.refresh_tokens, identity.verification_codes, identity.auth_events cascade")
                 .update();
@@ -162,8 +162,14 @@ class CommentsIT {
     void commentsLeaveWithTheirAccount() throws InterruptedException {
         Cookie ana = signUp("ana@example.com", "ana", true);
         Cookie ben = signUp("ben@example.com", "ben", true);
-        post(ana, "From Ana");
-        post(ben, "From Ben");
+        String anasComment = read(post(ana, "From Ana"), "$.id");
+        String bensComment = read(post(ben, "From Ben"), "$.id");
+        assertThat(write(
+                        ben, HttpMethod.POST, "/api/v1/comments/" + anasComment + "/reports", Map.of("reason", "SPAM")))
+                .hasStatus(204);
+        assertThat(write(
+                        ana, HttpMethod.POST, "/api/v1/comments/" + bensComment + "/reports", Map.of("reason", "SPAM")))
+                .hasStatus(204);
         UUID anaId = userId("ana@example.com");
         UUID benId = userId("ben@example.com");
 
@@ -181,6 +187,10 @@ class CommentsIT {
         }
         assertThat(count(anaId)).isZero();
         assertThat(count(benId)).isEqualTo(1);
+        assertThat(jdbc.sql("select count(*) from engagement.reports")
+                        .query(Long.class)
+                        .single())
+                .isZero();
     }
 
     // --- Helpers

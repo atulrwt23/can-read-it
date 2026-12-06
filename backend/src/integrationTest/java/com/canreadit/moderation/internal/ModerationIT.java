@@ -12,6 +12,8 @@ import java.io.UnsupportedEncodingException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Readers report comments; moderators work the queue, and every decision lands in the audit log. */
@@ -49,6 +52,9 @@ class ModerationIT {
 
     @Autowired
     JsonMapper json;
+
+    @Autowired
+    TransactionTemplate tx;
 
     Cookie ana;
     Cookie ben;
@@ -169,6 +175,38 @@ class ModerationIT {
         assertThat(actions).bodyJson().extractingPath("$[0].moderator.handle").isEqualTo("the_admin");
         assertThat(actions).bodyJson().extractingPath("$[1].action").isEqualTo("KEEP_COMMENT");
         assertThat(actions).bodyJson().extractingPath("$[1].note").isEqualTo("Not spam");
+    }
+
+    @Test
+    void submittingAReportLocksTheCommentAgainstRemovalUntilCommit() {
+        tx.executeWithoutResult(status -> {
+            assertThat(write(
+                            ben,
+                            HttpMethod.POST,
+                            "/api/v1/comments/" + commentId + "/reports",
+                            Map.of("reason", "SPAM")))
+                    .hasStatus(204);
+
+            // A soft removal needs a NO KEY UPDATE lock. Probe from a separate connection without waiting.
+            boolean canRemove = CompletableFuture.supplyAsync(() -> jdbc.sql("""
+                                    select id from engagement.comments
+                                    where id = :id for no key update skip locked
+                                    """)
+                            .param("id", UUID.fromString(commentId))
+                            .query(UUID.class)
+                            .optional()
+                            .isPresent())
+                    .join();
+            assertThat(canRemove).isFalse();
+        });
+
+        Cookie moderator = staff("mod@example.com", "a_mod", "MODERATOR");
+        assertThat(write(moderator, HttpMethod.POST, QUEUE + "/" + commentId + "/remove", Map.of()))
+                .hasStatus(204);
+        assertThat(jdbc.sql("select resolution from engagement.reports")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("REMOVED");
     }
 
     @Test

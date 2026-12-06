@@ -60,10 +60,6 @@ class CommentRepository {
 
     /** Deletes the comment, and any reports on it, if this reader wrote it. */
     boolean deleteOwn(UUID commentId, UUID userId) {
-        jdbc.sql("""
-                        delete from engagement.reports
-                        where comment_id = (select id from engagement.comments where id = :id and user_id = :user)
-                        """).param("id", commentId).param("user", userId).update();
         return jdbc.sql("delete from engagement.comments where id = :id and user_id = :user")
                         .param("id", commentId)
                         .param("user", userId)
@@ -73,19 +69,17 @@ class CommentRepository {
 
     /** Erases a reader's comments, the reports on them, and the reports they made. */
     void deleteAllBy(UUID userId) {
-        jdbc.sql("""
-                        delete from engagement.reports
-                        where reporter_id = :user
-                           or comment_id in (select id from engagement.comments where user_id = :user)
-                        """).param("user", userId).update();
+        jdbc.sql("delete from engagement.reports where reporter_id = :user")
+                .param("user", userId)
+                .update();
         jdbc.sql("delete from engagement.comments where user_id = :user")
                 .param("user", userId)
                 .update();
     }
 
-    /** The author of a comment readers can still see. */
-    Optional<UUID> visibleAuthor(UUID commentId) {
-        return jdbc.sql("select user_id from engagement.comments where id = :id and removed_at is null")
+    /** Holds the visible comment stable until the report commits, including against a soft removal. */
+    Optional<UUID> lockVisibleAuthor(UUID commentId) {
+        return jdbc.sql("select user_id from engagement.comments where id = :id and removed_at is null for share")
                 .param("id", commentId)
                 .query(UUID.class)
                 .optional();
